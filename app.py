@@ -3,12 +3,14 @@ import streamlit as st
 import tensorflow as tf
 import numpy as np
 import json
-from PIL import Image
+
+from PIL import Image, UnidentifiedImageError
 from pathlib import Path
 
-# -----------------------------
+# --------------------------------
 # Page configuration
-# -----------------------------
+# --------------------------------
+
 st.set_page_config(
     page_title="Leaf Lens",
     page_icon="🌿",
@@ -18,11 +20,30 @@ st.set_page_config(
 MODEL_PATH = Path("leaf_lens_model.keras")
 CLASS_PATH = Path("class_names.json")
 
-# -----------------------------
+IMAGE_SIZE = (160, 160)
+
+# This is only a cautious warning threshold.
+# It is NOT a validated unknown-plant detector.
+LOW_CONFIDENCE_WARNING = 60.0
+
+
+# --------------------------------
 # Load AI model
-# -----------------------------
+# --------------------------------
+
 @st.cache_resource
 def load_leaf_model():
+
+    if not MODEL_PATH.exists():
+        raise FileNotFoundError(
+            "leaf_lens_model.keras was not found."
+        )
+
+    if not CLASS_PATH.exists():
+        raise FileNotFoundError(
+            "class_names.json was not found."
+        )
+
     model = tf.keras.models.load_model(
         MODEL_PATH,
         compile=False
@@ -32,39 +53,59 @@ def load_leaf_model():
         class_names = json.load(file)
 
     if model.output_shape[-1] != len(class_names):
-        raise ValueError("Model and category list do not match.")
+        raise ValueError(
+            "Model and category list do not match."
+        )
 
     return model, class_names
 
 
-# -----------------------------
+# --------------------------------
 # Application heading
-# -----------------------------
+# --------------------------------
+
 st.title("🌿 Leaf Lens")
-st.subheader("AI-Based Plant Disease Detection")
+
+st.subheader(
+    "AI-Based Plant Disease Detection"
+)
 
 st.write(
-    "Capture or upload a leaf image to get an AI-based "
-    "prediction of its possible category."
+    "Upload or capture a plant leaf photograph "
+    "to receive an AI-based category prediction."
+)
+
+st.info(
+    "Leaf Lens recognizes only the 38 categories "
+    "included in its training dataset."
 )
 
 st.divider()
 
-# -----------------------------
+
+# --------------------------------
 # Load model
-# -----------------------------
+# --------------------------------
+
 try:
+
     model, class_names = load_leaf_model()
+
     st.success("AI model loaded successfully!")
 
 except Exception as error:
+
     st.error("Unable to load the AI model.")
+
     st.code(str(error))
+
     st.stop()
 
-# -----------------------------
-# Choose image input
-# -----------------------------
+
+# --------------------------------
+# Image input
+# --------------------------------
+
 st.header("📸 Select Leaf Image")
 
 input_method = st.radio(
@@ -88,12 +129,15 @@ else:
         "Take a picture of your leaf"
     )
 
-# -----------------------------
+
+# --------------------------------
 # Prediction
-# -----------------------------
+# --------------------------------
+
 if image_file is not None:
 
     try:
+
         image = Image.open(image_file).convert("RGB")
 
         st.image(
@@ -105,12 +149,22 @@ if image_file is not None:
         with st.spinner("Analyzing your leaf image..."):
 
             # Resize image
-            resized_image = image.resize((160, 160))
+            resized_image = image.resize(
+                IMAGE_SIZE,
+                Image.Resampling.BILINEAR
+            )
 
-            # Convert image to array
+            # Convert image to NumPy array
             image_array = np.array(
                 resized_image,
                 dtype=np.float32
+            )
+
+            # Apply MobileNetV2 preprocessing
+            # This matches the preprocessing used during training.
+            image_array = (
+                tf.keras.applications.mobilenet_v2
+                .preprocess_input(image_array)
             )
 
             # Add batch dimension
@@ -119,25 +173,46 @@ if image_file is not None:
                 axis=0
             )
 
-            # Predict
+            # Model prediction
             predictions = model.predict(
                 image_array,
                 verbose=0
             )[0]
 
-            # Find highest prediction
-            predicted_index = int(np.argmax(predictions))
+            # Validate predictions
+            if (
+                len(predictions) != len(class_names)
+                or not np.all(np.isfinite(predictions))
+            ):
+                raise ValueError(
+                    "The model returned invalid predictions."
+                )
 
-            predicted_class = class_names[predicted_index]
+            # Find highest prediction
+            predicted_index = int(
+                np.argmax(predictions)
+            )
+
+            predicted_class = class_names[
+                predicted_index
+            ]
 
             confidence = float(
                 predictions[predicted_index] * 100
             )
 
-        # -----------------------------
+            # Find top 3 predictions
+            top_indices = np.argsort(
+                predictions
+            )[-3:][::-1]
+
+
+        # --------------------------------
         # Display results
-        # -----------------------------
+        # --------------------------------
+
         st.divider()
+
         st.header("🔍 Prediction Results")
 
         readable_name = (
@@ -147,6 +222,7 @@ if image_file is not None:
         )
 
         st.subheader("Predicted Category")
+
         st.success(readable_name)
 
         st.metric(
@@ -154,10 +230,35 @@ if image_file is not None:
             f"{confidence:.2f}%"
         )
 
-        # Top 3 predictions
-        st.subheader("Top 3 Possible Categories")
 
-        top_indices = np.argsort(predictions)[-3:][::-1]
+        # --------------------------------
+        # Low-confidence warning
+        # --------------------------------
+
+        if confidence < LOW_CONFIDENCE_WARNING:
+
+            st.warning(
+                "The model has low confidence in this "
+                "prediction. The uploaded plant may be "
+                "outside the supported categories, or "
+                "the image may be unclear. Please do not "
+                "treat this result as a reliable identification."
+            )
+
+        else:
+
+            st.info(
+                "This is the model's strongest category match. "
+                "It does not confirm that the plant or disease "
+                "has been correctly identified."
+            )
+
+
+        # --------------------------------
+        # Top 3 predictions
+        # --------------------------------
+
+        st.subheader("Top 3 Possible Categories")
 
         for index in top_indices:
 
@@ -167,7 +268,9 @@ if image_file is not None:
                 .replace("_", " ")
             )
 
-            score = float(predictions[index] * 100)
+            score = float(
+                predictions[index] * 100
+            )
 
             st.write(f"**{category}**")
 
@@ -175,20 +278,47 @@ if image_file is not None:
                 min(max(score / 100, 0.0), 1.0)
             )
 
-            st.caption(f"Model score: {score:.2f}%")
+            st.caption(
+                f"Model score: {score:.2f}%"
+            )
+
+
+        # --------------------------------
+        # Important information
+        # --------------------------------
+
+        st.divider()
+
+        st.subheader("⚠️ Important Information")
 
         st.info(
-            "This is an educational AI prediction, not a "
-            "confirmed plant disease diagnosis. The model "
-            "recognizes only its 38 trained categories. "
-            "Results may be inaccurate for unfamiliar plants, "
-            "diseases, or image conditions."
+            "Leaf Lens is an educational AI project. "
+            "It recognizes only its 38 trained categories. "
+            "It may give incorrect predictions for unfamiliar "
+            "plants, diseases, backgrounds, or image conditions. "
+            "The confidence score is not a probability that "
+            "the prediction is correct. A plant expert should "
+            "confirm important disease concerns."
+        )
+
+    except (
+        UnidentifiedImageError,
+        OSError
+    ):
+
+        st.error(
+            "The uploaded file could not be read as an image. "
+            "Please select a valid JPG or PNG photograph."
         )
 
     except Exception as error:
 
-        st.error("Unable to process this image.")
+        st.error(
+            "Unable to process this image."
+        )
+
         st.code(str(error))
+
 
 else:
 
@@ -197,9 +327,11 @@ else:
         "using your camera to begin."
     )
 
-# -----------------------------
+
+# --------------------------------
 # Footer
-# -----------------------------
+# --------------------------------
+
 st.divider()
 
 st.caption(
