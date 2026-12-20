@@ -23,9 +23,10 @@ def load_model():
 
     return model, class_names
 
+
 st.title("🌿 Leaf Lens")
 st.subheader("Plant Disease Detection")
-st.write("Upload a leaf image to check which supported plant disease category it most closely matches.")
+st.write("Upload a leaf image or take a photo using your camera.")
 
 try:
     model, class_names = load_model()
@@ -33,15 +34,35 @@ except Exception as e:
     st.error(f"Could not load the AI model: {e}")
     st.stop()
 
-uploaded_file = st.file_uploader(
-    "Upload a leaf image",
-    type=["jpg", "jpeg", "png"]
-)
+
+st.subheader("Choose how to add your leaf image")
+
+tab1, tab2 = st.tabs(["📁 Upload Image", "📷 Take Photo"])
+
+uploaded_file = None
+
+with tab1:
+    uploaded_file = st.file_uploader(
+        "Choose a leaf image",
+        type=["jpg", "jpeg", "png"],
+        key="upload_image"
+    )
+
+with tab2:
+    uploaded_file = st.camera_input(
+        "Take a photo of a plant leaf",
+        key="camera_photo"
+    )
+
 
 if uploaded_file is not None:
     image = Image.open(uploaded_file).convert("RGB")
 
-    st.image(image, caption="Uploaded Leaf", use_container_width=True)
+    st.image(
+        image,
+        caption="Selected Leaf Image",
+        use_container_width=True
+    )
 
     resized_image = image.resize((160, 160))
 
@@ -58,7 +79,10 @@ if uploaded_file is not None:
     st.subheader("Top matching categories")
 
     for index in top_indices:
-        disease_name = class_names[index].replace("___", " — ").replace("_", " ")
+        disease_name = class_names[index].replace(
+            "___", " — "
+        ).replace("_", " ")
+
         confidence = float(predictions[index]) * 100
 
         st.write(f"**{disease_name}**")
@@ -66,12 +90,9 @@ if uploaded_file is not None:
         st.write(f"Score: {confidence:.2f}%")
 
     st.info(
-        "Important: These are AI-generated category matches, not confirmed "
-        "plant disease diagnoses. The model supports only its 38 trained "
-        "categories and may make mistakes, especially with unfamiliar plants "
-        "or real-world images."
+        "These are AI-generated category matches, not confirmed diagnoses. "
+        "The model supports only its 38 trained categories and may make mistakes."
     )
 
 st.divider()
-
 st.caption("🌱 Leaf Lens — AI-assisted plant health screening")
