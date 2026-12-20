@@ -39,60 +39,61 @@ st.subheader("Choose how to add your leaf image")
 
 tab1, tab2 = st.tabs(["📁 Upload Image", "📷 Take Photo"])
 
-uploaded_file = None
-
 with tab1:
-    uploaded_file = st.file_uploader(
+    uploaded_image = st.file_uploader(
         "Choose a leaf image",
         type=["jpg", "jpeg", "png"],
         key="upload_image"
     )
 
 with tab2:
-    uploaded_file = st.camera_input(
+    camera_image = st.camera_input(
         "Take a photo of a plant leaf",
         key="camera_photo"
     )
 
+image_source = uploaded_image if uploaded_image is not None else camera_image
 
-if uploaded_file is not None:
-    image = Image.open(uploaded_file).convert("RGB")
+if image_source is not None:
+    try:
+        image = Image.open(image_source).convert("RGB")
 
-    st.image(
-        image,
-        caption="Selected Leaf Image",
-        use_container_width=True
-    )
+        st.image(
+            image,
+            caption="Selected Leaf Image",
+            use_container_width=True
+        )
 
-    resized_image = image.resize((160, 160))
+        resized_image = image.resize((160, 160))
+        image_array = np.array(resized_image, dtype=np.float32)
+        image_array = np.expand_dims(image_array, axis=0)
 
-    image_array = np.array(resized_image, dtype=np.float32)
-    image_array = np.expand_dims(image_array, axis=0)
+        with st.spinner("Analyzing leaf..."):
+            predictions = model.predict(image_array, verbose=0)[0]
 
-    with st.spinner("Analyzing leaf..."):
-        predictions = model.predict(image_array, verbose=0)[0]
+        top_indices = np.argsort(predictions)[::-1][:3]
 
-    top_indices = np.argsort(predictions)[::-1][:3]
+        st.success("Analysis complete!")
+        st.subheader("Top matching categories")
 
-    st.success("Analysis complete!")
+        for index in top_indices:
+            disease_name = class_names[index].replace(
+                "___", " — "
+            ).replace("_", " ")
 
-    st.subheader("Top matching categories")
+            confidence = float(predictions[index]) * 100
 
-    for index in top_indices:
-        disease_name = class_names[index].replace(
-            "___", " — "
-        ).replace("_", " ")
+            st.write(f"**{disease_name}**")
+            st.progress(float(predictions[index]))
+            st.write(f"Score: {confidence:.2f}%")
 
-        confidence = float(predictions[index]) * 100
+        st.info(
+            "These are AI-generated category matches, not confirmed diagnoses. "
+            "The model supports only its 38 trained categories and may make mistakes."
+        )
 
-        st.write(f"**{disease_name}**")
-        st.progress(float(predictions[index]))
-        st.write(f"Score: {confidence:.2f}%")
-
-    st.info(
-        "These are AI-generated category matches, not confirmed diagnoses. "
-        "The model supports only its 38 trained categories and may make mistakes."
-    )
+    except Exception as e:
+        st.error(f"Image analysis failed: {e}")
 
 st.divider()
 st.caption("🌱 Leaf Lens — AI-assisted plant health screening")
